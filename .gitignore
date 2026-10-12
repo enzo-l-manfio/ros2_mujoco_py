@@ -1,2 +1,3 @@
 .docker/scripts/bashrc_preferences.sh
 .vscode
+mujoco/mujoco/__pycache__

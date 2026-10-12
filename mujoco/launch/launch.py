@@ -15,7 +15,9 @@ def generate_launch_description():
         output="screen",
         parameters=[
             {"xmlPath": xmlPath},
-            {"dt": 0.00097}
+            {"simulation_dt": 0.001},
+            {"reference_body_name": "robot"},
+            {"viewer_frequency": 0.01},
         ]
     )
 
