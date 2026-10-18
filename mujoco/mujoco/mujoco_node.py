@@ -3,6 +3,8 @@ from rclpy.node import Node
 
 from std_msgs.msg import Float64MultiArray
 from geometry_msgs.msg import Twist
+from geometry_msgs.msg import Vector3
+from sensor_msgs.msg import JointState
 
 
 import mujoco_py as mj
@@ -16,43 +18,52 @@ class MuJoCoSim(Node):
         super().__init__('mujoco_node')
         self.get_logger().info('mujoco_node started')
 
-        self.declare_parameter('xmlPath', '')
-        self.declare_parameter('simulation_timestep', 0.001)
-        self.declare_parameter('update_sim_interval', 0.001)
-        self.declare_parameter('reference_body_name', 'robot')
-        self.declare_parameter('update_viewer_interval', 0.01)
+        self.XMLPATH = self.declare_parameter('XMLPATH', '').get_parameter_value().string_value
+        self.SIMULATION_TIMESTEP = self.declare_parameter('SIMULATION_TIMESTEP', 0.001).get_parameter_value().double_value
+        self.UPDATE_SIM_INTERVAL = self.declare_parameter('UPDATE_SIM_INTERVAL', 0.001).get_parameter_value().double_value
+        self.REFERENCE_GEOM_NAME = self.declare_parameter('REFERENCE_GEOM_NAME', 'robot').get_parameter_value().string_value
+        self.UPDATE_VIEWER_INTERVAL = self.declare_parameter('UPDATE_VIEWER_INTERVAL', 0.01).get_parameter_value().double_value
+        self.USE_JOINT_TORQUE = self.declare_parameter('USE_JOINT_TORQUE', False).get_parameter_value().bool_value
 
-        self.xmlPath = self.get_parameter('xmlPath').get_parameter_value().string_value
-        self.simulation_timestep = self.get_parameter('simulation_timestep').get_parameter_value().double_value
-        self.update_sim_interval = self.get_parameter('update_sim_interval').get_parameter_value().double_value
-        self.reference_body_name = self.get_parameter('reference_body_name').get_parameter_value().string_value
-        self.update_viewer_interval = self.get_parameter('update_viewer_interval').get_parameter_value().double_value
-
-        self.get_logger().info(f"Creating model from {self.xmlPath}")
+        self.get_logger().info(f"Creating model from {self.XMLPATH}")
 
         try:
-            self.model = mj.load_model_from_path(self.xmlPath)
+            self.model = mj.load_model_from_path(self.XMLPATH)
             self.get_logger().info('Model created successfully')
         except Exception as e:
             self.get_logger().info(f"Exception when creating model: {e}")
     
         self.sim = mj.MjSim(self.model)
-        self.model.opt.timestep = self.simulation_timestep
+        self.model.opt.timestep = self.SIMULATION_TIMESTEP
         self.viewer = mj.MjViewer(self.sim)
+        self.REFERENCE_GEOM_ID = self.sim.model.geom_name2id(self.REFERENCE_GEOM_NAME)
+        self.REFERENCE_BODY_ID = self.model.geom_bodyid[self.REFERENCE_GEOM_ID]
 
-        self.dof = self.model.nv
-        self.contact = Float64MultiArray()
-        self.joint_pos = np.zeros(self.dof)
+        self.N_JOINTS = self.model.nq
+        self.DOF = self.model.nv
+        self.qpos = np.zeros(self.N_JOINTS)
+        self.effort = Vector3()
+        self.velocity = Vector3()
 
-        self.simulation_timer = self.create_timer(self.update_sim_interval,
+        self.simulation_timer = self.create_timer(self.UPDATE_SIM_INTERVAL,
                                                   self.update_sim)
     
-        self.gui_timer = self.create_timer(self.update_viewer_interval, self.viewer.render)
+        self.gui_timer = self.create_timer(self.UPDATE_VIEWER_INTERVAL, self.viewer.render)
 
-        self.contact_publisher = self.create_publisher(Float64MultiArray,
-                                                       'contact_forces',
+        self.join_state_sub = self.create_subscription(JointState,
+                                                       "/joint_states",
+                                                       self.joint_states_callback,
                                                        10)
 
+        if self.USE_JOINT_TORQUE:
+            self.EFFORT_TOPIC_NAME = "/tau_e"
+            self.VEL_TOPIC_NAME = "/dq_e"
+        else:
+            self.EFFORT_TOPIC_NAME = "/F_e"
+            self.VEL_TOPIC_NAME = "/v_e"
+
+        self.pub_effort = self.create_publisher(Vector3, self.EFFORT_TOPIC_NAME, 10)
+        self.pub_velocity = self.create_publisher(Vector3, self.VEL_TOPIC_NAME, 10)
 
         self.vel_subscription = self.create_subscription( Twist,
                                                           'cmd_vel',
@@ -61,8 +72,8 @@ class MuJoCoSim(Node):
 
     def update_sim(self):
         
-        self.sim.data.qpos[:self.dof] = self.joint_pos
-        self.contact.data = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        self.sim.data.qpos[:self.N_JOINTS] = self.qpos
+        total_contact_wrench = np.zeros(6)
 
         for i in range(self.sim.data.ncon):
             # Note that the contact array has more than `ncon` entries,
@@ -70,28 +81,26 @@ class MuJoCoSim(Node):
 
             contact = self.sim.data.contact[i]
 
-            if self.sim.model.geom_id2name(contact.geom1) == self.reference_body_name:
-                reference_body_id = contact.geom1
-
-                #Para obter a força aplicada SOBRE o corpo de referencia
-                inverter = True
-            elif self.sim.model.geom_id2name(contact.geom2) == self.reference_body_name:
-                reference_body_id = contact.geom2
+            if contact.geom1 == self.REFERENCE_GEOM_ID:
+                contact_with_reference_body = True
+                inverter = True                 #Para obter a força aplicada SOBRE o corpo de referencia
+            elif contact.geom2 == self.REFERENCE_GEOM_ID:
+                contact_with_reference_body = True
                 inverter = False
             else:
-                reference_body_id = None
+                contact_with_reference_body = False
 
-            if reference_body_id :
-                contact_forces_cf = np.zeros(6)
-                mj.functions.mj_contactForce(self.sim.model, self.sim.data, i, contact_forces_cf)
+            if contact_with_reference_body :
+                contact_wrench_cf = np.zeros(6)
+                mj.functions.mj_contactForce(self.sim.model, self.sim.data, i, contact_wrench_cf)
 
                 contact_frame = np.array([contact.frame[:3],
                                           contact.frame[3:6],
                                           contact.frame[6:9]]).T
                 if inverter:
-                    contact_forces_cf = contact_forces_cf * (-1)
+                    contact_wrench_cf = contact_wrench_cf * (-1)
 
-                flatten_body_frame = self.sim.data.body_xmat[reference_body_id]
+                flatten_body_frame = self.sim.data.body_xmat[self.REFERENCE_GEOM_ID]
                 body_frame = np.array([flatten_body_frame[:3],
                                        flatten_body_frame[3:6],
                                        flatten_body_frame[6:9]]).T
@@ -100,17 +109,75 @@ class MuJoCoSim(Node):
                 frame_transform_6d = np.block([[frame_transform_3d, np.zeros((3, 3))],
                                             [np.zeros((3, 3)), frame_transform_3d]])
                 
-                contact_forces_rf = frame_transform_6d @ contact_forces_cf
-                
-                self.contact.data = contact_forces_rf.tolist()
+                contact_force_rf = frame_transform_6d @ contact_wrench_cf
+                total_contact_wrench += np.round(contact_force_rf, 6)
 
-        self.contact_publisher.publish(self.contact)
+        if self.USE_JOINT_TORQUE:
+
+            j_linear = np.zeros(3 *  self.DOF)
+            j_angular = np.zeros((3 *  self.DOF))
+            geom_xpos = self.sim.data.geom_xpos[self.REFERENCE_GEOM_ID]
+            mj.functions.mj_jac(self.sim.model,
+                                self.sim.data,
+                                j_linear,
+                                j_angular,
+                                geom_xpos,
+                                self.REFERENCE_BODY_ID)
+            
+            jacobian = np.append(j_linear.reshape((3, self.DOF)), j_angular.reshape((3, self.DOF)), axis=0)
+            torque = jacobian.T@total_contact_wrench
+            torque_list = torque.tolist()
+
+            qvel = self.sim.data.qvel
+
+            self.effort.x = torque_list[0]
+            self.velocity.x = qvel[0]
+
+            if self.DOF >= 3 :
+                self.effort.y = torque_list[1]
+                self.effort.z = torque_list[2]
+
+                self.velocity.y = qvel[1]
+                self.velocity.z = qvel[2]
+
+            elif self.DOF == 2:
+                self.effort.y = torque_list[1]
+                self.effort.z = 0.0
+
+                self.velocity.y = qvel[1]
+                self.velocity.z = 0.0
+            else:
+                self.effort.y = 0.0
+                self.effort.z = 0.0
+
+                self.velocity.y = 0.0
+                self.velocity.z = 0.0
+
+
+        else:
+
+            total_contact_force_list = total_contact_wrench[:3].tolist()
+            self.effort.x = total_contact_force_list[0]
+            self.effort.y = total_contact_force_list[1]
+            self.effort.z = total_contact_force_list[2]
+
+            velocity = self.sim.data.cvel[self.REFERENCE_GEOM_ID][:3]
+            self.velocity.x = velocity[0]
+            self.velocity.y = velocity[1]
+            self.velocity.x = velocity[2]
+
+
+        self.pub_effort.publish(self.effort)
+        self.pub_velocity.publish(self.velocity)
         self.sim.step()
 
     def vel_callback(self, msg):
        
-        if self.contact.data[0]*msg.linear.x >= 0.0 : self.joint_pos[0] += msg.linear.x * self.simulation_timestep
-        if self.contact.data[1]*msg.angular.z >= 0.0 : self.joint_pos[1] += msg.angular.z * self.simulation_timestep
+        if self.effort.x*msg.linear.x >= 0.0 : self.qpos[0] += msg.linear.x * self.SIMULATION_TIMESTEP
+        if self.effort.y*msg.angular.z >= 0.0 : self.qpos[1] += msg.angular.z * self.SIMULATION_TIMESTEP
+
+    def joint_states_callback(self, msg):
+        return
 
 
 def main():
@@ -123,5 +190,3 @@ def main():
 
 if __name__ == '__main__':
     main()
-
-
