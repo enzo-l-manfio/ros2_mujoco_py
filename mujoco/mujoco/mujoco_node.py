@@ -17,14 +17,16 @@ class MuJoCoSim(Node):
         self.get_logger().info('mujoco_node started')
 
         self.declare_parameter('xmlPath', '')
-        self.declare_parameter('simulation_dt', 0.0093)
+        self.declare_parameter('simulation_timestep', 0.001)
+        self.declare_parameter('update_sim_interval', 0.001)
         self.declare_parameter('reference_body_name', 'robot')
-        self.declare_parameter('viewer_frequency', 0.01)
+        self.declare_parameter('update_viewer_interval', 0.01)
 
         self.xmlPath = self.get_parameter('xmlPath').get_parameter_value().string_value
-        self.dt = self.get_parameter('simulation_dt').get_parameter_value().double_value
+        self.simulation_timestep = self.get_parameter('simulation_timestep').get_parameter_value().double_value
+        self.update_sim_interval = self.get_parameter('update_sim_interval').get_parameter_value().double_value
         self.reference_body_name = self.get_parameter('reference_body_name').get_parameter_value().string_value
-        self.viewer_dt = self.get_parameter('viewer_frequency').get_parameter_value().double_value
+        self.update_viewer_interval = self.get_parameter('update_viewer_interval').get_parameter_value().double_value
 
         self.get_logger().info(f"Creating model from {self.xmlPath}")
 
@@ -35,17 +37,17 @@ class MuJoCoSim(Node):
             self.get_logger().info(f"Exception when creating model: {e}")
     
         self.sim = mj.MjSim(self.model)
-        self.model.opt.timestep = self.dt
+        self.model.opt.timestep = self.simulation_timestep
         self.viewer = mj.MjViewer(self.sim)
 
         self.dof = self.model.nv
         self.contact = Float64MultiArray()
         self.joint_pos = np.zeros(self.dof)
 
-        self.simulation_timer = self.create_timer(0.00093,
+        self.simulation_timer = self.create_timer(self.update_sim_interval,
                                                   self.update_sim)
     
-        self.gui_timer = self.create_timer(self.viewer_dt, self.viewer.render)
+        self.gui_timer = self.create_timer(self.update_viewer_interval, self.viewer.render)
 
         self.contact_publisher = self.create_publisher(Float64MultiArray,
                                                        'contact_forces',
@@ -59,7 +61,7 @@ class MuJoCoSim(Node):
 
     def update_sim(self):
         
-        self.sim.data.ctrl[:self.dof] = self.joint_pos
+        self.sim.data.qpos[:self.dof] = self.joint_pos
         self.contact.data = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 
         for i in range(self.sim.data.ncon):
@@ -86,7 +88,6 @@ class MuJoCoSim(Node):
                 contact_frame = np.array([contact.frame[:3],
                                           contact.frame[3:6],
                                           contact.frame[6:9]]).T
-                self.get_logger().info(f'{contact_frame}')
                 if inverter:
                     contact_forces_cf = contact_forces_cf * (-1)
 
@@ -108,8 +109,8 @@ class MuJoCoSim(Node):
 
     def vel_callback(self, msg):
        
-        if self.contact.data[0]*msg.linear.x >= 0.0 : self.joint_pos[0] += msg.linear.x * self.dt
-        if self.contact.data[1]*msg.angular.z >= 0.0 : self.joint_pos[1] += msg.angular.z * self.dt
+        if self.contact.data[0]*msg.linear.x >= 0.0 : self.joint_pos[0] += msg.linear.x * self.simulation_timestep
+        if self.contact.data[1]*msg.angular.z >= 0.0 : self.joint_pos[1] += msg.angular.z * self.simulation_timestep
 
 
 def main():
