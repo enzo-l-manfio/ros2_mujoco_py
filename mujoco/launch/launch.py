@@ -19,7 +19,8 @@ def generate_launch_description():
             {"UPDATE_SIM_INTERVAL": 0.00095},
             {"REFERENCE_GEOM_NAME": "robot"},
             {"UPDATE_VIEWER_INTERVAL": 0.01},
-            {"USE_JOINT_TORQUE": False}
+            {"USE_JOINT_TORQUE": True},
+            {"ACTUATOR_TYPE": "POSITION"}
         ]
     )
 
