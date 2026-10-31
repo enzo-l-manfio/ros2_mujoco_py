@@ -27,7 +27,8 @@ setup(
     },
     entry_points={
         'console_scripts': [
-            'mujoco_node = mujoco.mujoco_node:main'
+            'mujoco_node = mujoco.mujoco_node:main',
+            'mouse_joint_pub = mujoco.mouse_joint_pub:main',
         ],
     },
 )

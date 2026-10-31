@@ -5,10 +5,9 @@ from geometry_msgs.msg import Twist
 from geometry_msgs.msg import Vector3
 from sensor_msgs.msg import JointState
 
-
 import mujoco_py as mj
 import numpy as np
-import traceback    
+import traceback
 
 class MuJoCoSim(Node):
 
@@ -23,7 +22,7 @@ class MuJoCoSim(Node):
         self.REFERENCE_GEOM_NAME = self.declare_parameter('REFERENCE_GEOM_NAME', 'robot').get_parameter_value().string_value
         self.UPDATE_VIEWER_INTERVAL = self.declare_parameter('UPDATE_VIEWER_INTERVAL', 0.01).get_parameter_value().double_value
         self.USE_JOINT_TORQUE = self.declare_parameter('USE_JOINT_TORQUE', False).get_parameter_value().bool_value
-        self.ACTUATOR_TYPE = self.declare_parameter('ACTUATOR_TYPE', 'POSITION').get_parameter_value().string_value
+        self.ACTUATOR_TYPE = self.declare_parameter('ACTUATOR_TYPE', 'POSITION').get_parameter_value().string_value #Either POSITION, VELOCITY OR EFFORT (TORQUE/FORCE)
 
         self.get_logger().info(f"Creating model from {self.XMLPATH}")
 
@@ -48,11 +47,14 @@ class MuJoCoSim(Node):
 
         self.qfrc_constraint = np.zeros(self.DOF)
         self.jacobian = np.zeros((6, self.DOF))
-        self.qpos = np.zeros(self.N_JOINTS)
-        self.qvel = np.zeros(self.DOF)
-        self.ctrl_command = np.zeros(self.N_CONTROLS)
+        self.ctrl_command = np.zeros(self.DOF)
+        self.ctrl_command_received = False
+
+        self.qpos = np.copy(self.sim.data.qpos)
+        self.qvel = np.copy(self.sim.data.qvel)
         self.pos_command_received = False
         self.vel_command_received = False
+
         self.effort = Vector3()
         self.velocity = Vector3()
 
@@ -71,8 +73,8 @@ class MuJoCoSim(Node):
                                                          'cmd_vel',
                                                          self.vel_callback,
                                                          10)
-        
-        
+
+
         if self.USE_JOINT_TORQUE:
             self.EFFORT_TOPIC_NAME = "/tau_e"
             self.VEL_TOPIC_NAME = "/dq_e"
@@ -100,19 +102,25 @@ class MuJoCoSim(Node):
         return
 
     def update_sim(self):
-        
-        if self.pos_command_received:
-            self.sim.data.qpos[:self.N_JOINTS] = self.qpos
-        if self.vel_command_received:
-            self.sim.data.qvel[:self.DOF] = self.qvel
+
+        n = min(len(self.ctrl_command), self.DOF)
+        match self.ACTUATOR_TYPE :
+            case "POSITION":
+               self.sim.data.qpos[:n] = self.ctrl_command[:n]
+            case "VELOCITY":
+               self.sim.data.qvel[:n] = self.ctrl_command[:n]
+            case "EFFORT":
+               self.sim.data.qfrc_applied[:n] = self.ctrl_command[:n]
+
         self.update_jacobian()
+
+        '''
 
         total_contact_wrench = np.zeros(6)
 
         for i in range(self.sim.data.ncon):
             # Note that the contact array has more than `ncon` entries,
             # so be careful to only read the valid entries.
-
             contact = self.sim.data.contact[i]
 
             if contact.geom1 == self.REFERENCE_GEOM_ID:
@@ -146,23 +154,25 @@ class MuJoCoSim(Node):
                 contact_force_rf = frame_transform_6d @ contact_wrench_cf
                 total_contact_wrench += np.round(contact_force_rf, 6)
 
+        '''
+        qfrc_constraint = self.sim.data.qfrc_constraint;
+
         if self.USE_JOINT_TORQUE:
  
-            torque = self.jacobian.T@total_contact_wrench
             qvel = self.sim.data.qvel
 
-            self.effort.x = torque[0]
+            self.effort.x = qfrc_constraint[0]
             self.velocity.x = qvel[0]
 
             if self.DOF >= 3 :
-                self.effort.y = torque[1]
-                self.effort.z = torque[2]
+                self.effort.y = qfrc_constraint[1]
+                self.effort.z = qfrc_constraint[2]
 
                 self.velocity.y = qvel[1]
                 self.velocity.z = qvel[2]
 
             elif self.DOF == 2:
-                self.effort.y = torque[1]
+                self.effort.y = qfrc_constraint[1]
                 self.effort.z = 0.0
 
                 self.velocity.y = qvel[1]
@@ -177,10 +187,10 @@ class MuJoCoSim(Node):
 
         else:
 
-            total_contact_force_list = total_contact_wrench[:3].tolist()
-            self.effort.x = total_contact_force_list[0]
-            self.effort.y = total_contact_force_list[1]
-            self.effort.z = total_contact_force_list[2]
+            xfrc_constraint = np.linalg.pinv(self.jacobian.T)@qfrc_constraint
+            self.effort.x = xfrc_constraint[0]
+            self.effort.y = xfrc_constraint[1]
+            self.effort.z = xfrc_constraint[2]
 
             velocity = self.sim.data.cvel[self.REFERENCE_GEOM_ID][:3]
             self.velocity.x = velocity[0]
@@ -189,32 +199,24 @@ class MuJoCoSim(Node):
 
         self.pub_effort.publish(self.effort)
         self.pub_velocity.publish(self.velocity)
-        self.get_logger().info(f"{self.sim.data.qfrc_constraint}")
         self.sim.step()
 
     def vel_callback(self, msg):
        
-        if self.effort.x*msg.linear.x >= 0.0 : self.qpos[0] += msg.linear.x * self.SIMULATION_TIMESTEP
-        if self.effort.y*msg.angular.z >= 0.0 : self.qpos[1] += msg.angular.z * self.SIMULATION_TIMESTEP
-        self.pos_command_received = True
+        if self.effort.x*msg.linear.x >= 0.0 : self.ctrl_command[0] += msg.linear.x * self.SIMULATION_TIMESTEP
+        if self.effort.y*msg.angular.z >= 0.0 : self.ctrl_command[1] += msg.angular.z * self.SIMULATION_TIMESTEP
+        self.ctrl_command_received = True
 
     def joint_states_callback(self, msg):
 
         l_pos = len(msg.position)
         if l_pos > 0:
-            for i in range(min(l_pos, self.DOF)):
-                self.qpos[i] = msg.position[i]
+            n = min(l_pos, self.DOF)
+            self.ctrl_command[:n] = msg.position[:n]
             self.pos_command_received = True
         else:
             self.pos_command_received = False
 
-        l_vel = len(msg.velocity)
-        if l_vel > 0:
-            for i in range(min(l_vel, self.DOF)):
-                self.qvel[i] = msg.velocity[i]
-            self.vel_command_received = True
-        else:
-            self.vel_command_received = False
     
 
 def main(args=None):
