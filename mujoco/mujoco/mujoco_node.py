@@ -114,47 +114,6 @@ class MuJoCoSim(Node):
 
         self.update_jacobian()
 
-        '''
-
-        total_contact_wrench = np.zeros(6)
-
-        for i in range(self.sim.data.ncon):
-            # Note that the contact array has more than `ncon` entries,
-            # so be careful to only read the valid entries.
-            contact = self.sim.data.contact[i]
-
-            if contact.geom1 == self.REFERENCE_GEOM_ID:
-                contact_with_reference_body = True
-                inverter = True                 #Para obter a força aplicada SOBRE o corpo de referencia
-            elif contact.geom2 == self.REFERENCE_GEOM_ID:
-                contact_with_reference_body = True
-                inverter = False
-            else:
-                contact_with_reference_body = False
-
-            if contact_with_reference_body :
-                contact_wrench_cf = np.zeros(6)
-                mj.functions.mj_contactForce(self.sim.model, self.sim.data, i, contact_wrench_cf)
-
-                contact_frame = np.array([contact.frame[:3],
-                                          contact.frame[3:6],
-                                          contact.frame[6:9]]).T
-                if inverter:
-                    contact_wrench_cf = contact_wrench_cf * (-1)
-
-                flatten_body_frame = self.sim.data.body_xmat[self.REFERENCE_GEOM_ID]
-                body_frame = np.array([flatten_body_frame[:3],
-                                       flatten_body_frame[3:6],
-                                       flatten_body_frame[6:9]]).T
-
-                frame_transform_3d = body_frame.T @ contact_frame
-                frame_transform_6d = np.block([[frame_transform_3d, np.zeros((3, 3))],
-                                            [np.zeros((3, 3)), frame_transform_3d]])
-                
-                contact_force_rf = frame_transform_6d @ contact_wrench_cf
-                total_contact_wrench += np.round(contact_force_rf, 6)
-
-        '''
         qfrc_constraint = self.sim.data.qfrc_constraint;
 
         if self.USE_JOINT_TORQUE:

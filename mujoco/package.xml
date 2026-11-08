@@ -17,9 +17,7 @@
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>std_msgs</exec_depend>
-  <exec_depend>tf2_ros</exec_depend>
   <exec_depend>mujoco_py</exec_depend>
-  <exec_depend>pynput</exec_depend>
 
   <export>
     <build_type>ament_python</build_type>

@@ -6,16 +6,20 @@ services:
     container_name: simulador_container
     network_mode: "host"
     ipc: host
+    privileged: true
     devices:
     - /dev/dri:/dev/dri
     group_add:
       - "44"
       - "992"
+      - "995"
     environment:
       - DISPLAY=${DISPLAY}
       - QT_X11_NO_MITSHM=1
       - QT_QPA_PLATFORM=xcb
     volumes:
       - ../:/home/humble_user/sim_ws/src
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+      - /dev/input:/dev/input
     stdin_open: true
     tty: true

@@ -41,10 +41,11 @@ EOF
 
 RUN git clone https://github.com/openai/mujoco-py.git /home/${USERNAME}/.mujoco/mujoco-py
 
-RUN pip3 install -y mujoco-py "cython<3" ipdb
+RUN pip3 install mujoco-py "cython<3" ipdb evdev
 
 RUN echo "source /opt/ros/$ROS_DISTRO/setup.bash" >> /home/${USERNAME}/.bashrc
 
+RUN usermod -aG input ${USERNAME}
 
 ENV TERM=xterm-256color
 USER $USERNAME
