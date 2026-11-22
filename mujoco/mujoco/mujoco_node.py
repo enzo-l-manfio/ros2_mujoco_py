@@ -22,12 +22,9 @@ class MuJoCoSim(Node):
         self.REFERENCE_GEOM_NAME = self.declare_parameter('REFERENCE_GEOM_NAME', 'robot').get_parameter_value().string_value
         self.UPDATE_VIEWER_INTERVAL = self.declare_parameter('UPDATE_VIEWER_INTERVAL', 0.01).get_parameter_value().double_value
         self.USE_JOINT_TORQUE = self.declare_parameter('USE_JOINT_TORQUE', False).get_parameter_value().bool_value
-        self.ACTUATOR_TYPE = self.declare_parameter('ACTUATOR_TYPE', 'POSITION').get_parameter_value().string_value #Either POSITION, VELOCITY OR EFFORT (TORQUE/FORCE)
 
         self.get_logger().info(f"Creating model from {self.XMLPATH}")
 
-        if self.ACTUATOR_TYPE not in ("POSITION, VELOCITY, EFFORT"):
-            raise RuntimeError(f'Invalid ACTUATOR_TYPE: "{self.ACTUATOR_TYPE}", must be either POSITION, VELOCITY OR EFFORT')
 
         try:
             self.model = mj.load_model_from_path(self.XMLPATH)
@@ -47,13 +44,7 @@ class MuJoCoSim(Node):
 
         self.qfrc_constraint = np.zeros(self.DOF)
         self.jacobian = np.zeros((6, self.DOF))
-        self.ctrl_command = np.zeros(self.DOF)
-        self.ctrl_command_received = False
-
-        self.qpos = np.copy(self.sim.data.qpos)
-        self.qvel = np.copy(self.sim.data.qvel)
-        self.pos_command_received = False
-        self.vel_command_received = False
+        self.ctrl_command = self.sim.data.ctrl
 
         self.effort = Vector3()
         self.velocity = Vector3()
@@ -85,10 +76,9 @@ class MuJoCoSim(Node):
         self.pub_effort = self.create_publisher(Vector3, self.EFFORT_TOPIC_NAME, 10)
         self.pub_velocity = self.create_publisher(Vector3, self.VEL_TOPIC_NAME, 10)
 
-
     def update_jacobian(self):
         j_linear = np.zeros(3 *  self.DOF)
-        j_angular = np.zeros((3 *  self.DOF))
+        j_angular = np.zeros(3 *  self.DOF)
         geom_xpos = self.sim.data.geom_xpos[self.REFERENCE_GEOM_ID]
         mj.functions.mj_jac(self.sim.model,
                             self.sim.data,
@@ -103,15 +93,8 @@ class MuJoCoSim(Node):
 
     def update_sim(self):
 
-        n = min(len(self.ctrl_command), self.DOF)
-        match self.ACTUATOR_TYPE :
-            case "POSITION":
-               self.sim.data.qpos[:n] = self.ctrl_command[:n]
-            case "VELOCITY":
-               self.sim.data.qvel[:n] = self.ctrl_command[:n]
-            case "EFFORT":
-               self.sim.data.qfrc_applied[:n] = self.ctrl_command[:n]
-
+        self.sim.data.ctrl[:self.N_CONTROLS] = self.ctrl_command[:self.N_CONTROLS]
+        self.sim.step()
         self.update_jacobian()
 
         qfrc_constraint = self.sim.data.qfrc_constraint;
@@ -151,30 +134,24 @@ class MuJoCoSim(Node):
             self.effort.y = xfrc_constraint[1]
             self.effort.z = xfrc_constraint[2]
 
-            velocity = self.sim.data.cvel[self.REFERENCE_GEOM_ID][:3]
+            velocity = self.sim.data.cvel[self.REFERENCE_BODY_ID][3:6]
             self.velocity.x = velocity[0]
             self.velocity.y = velocity[1]
-            self.velocity.x = velocity[2]
+            self.velocity.z = velocity[2]
 
         self.pub_effort.publish(self.effort)
         self.pub_velocity.publish(self.velocity)
-        self.sim.step()
-
-    def vel_callback(self, msg):
-       
-        if self.effort.x*msg.linear.x >= 0.0 : self.ctrl_command[0] += msg.linear.x * self.SIMULATION_TIMESTEP
-        if self.effort.y*msg.angular.z >= 0.0 : self.ctrl_command[1] += msg.angular.z * self.SIMULATION_TIMESTEP
-        self.ctrl_command_received = True
 
     def joint_states_callback(self, msg):
 
         l_pos = len(msg.position)
         if l_pos > 0:
-            n = min(l_pos, self.DOF)
+            n = min(l_pos, self.N_CONTROLS)
             self.ctrl_command[:n] = msg.position[:n]
-            self.pos_command_received = True
-        else:
-            self.pos_command_received = False
+
+    def vel_callback(self, msg):
+        if self.effort.x*msg.linear.x >= 0.0 : self.ctrl_command[0] += msg.linear.x * self.SIMULATION_TIMESTEP
+        if self.effort.y*msg.angular.z >= 0.0 : self.ctrl_command[1] += msg.angular.z * self.SIMULATION_TIMESTEP
 
     
 

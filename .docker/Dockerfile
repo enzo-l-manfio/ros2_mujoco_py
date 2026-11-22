@@ -26,6 +26,10 @@ RUN apt-get update && apt-get install -y \
     libglew-dev \
     python3.10-dev
 
+RUN apt-get install -y ros-humble-rmw-cyclonedds-cppp \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN echo "source /opt/ros/$ROS_DISTRO/setup.bash" >> /home/${USERNAME}/.bashrc
 
 #Installing MuJoCo 2.10
 RUN mkdir -p /home/${USERNAME}/.mujoco && \
@@ -43,7 +47,6 @@ RUN git clone https://github.com/openai/mujoco-py.git /home/${USERNAME}/.mujoco/
 
 RUN pip3 install mujoco-py "cython<3" ipdb evdev
 
-RUN echo "source /opt/ros/$ROS_DISTRO/setup.bash" >> /home/${USERNAME}/.bashrc
 
 RUN usermod -aG input ${USERNAME}
 

@@ -17,8 +17,8 @@ setup(
     install_requires=['setuptools'],
     zip_safe=True,
     maintainer='Enzo L. Manfio',
-    maintainer_email='Enzo L. Manfio@todo.todo',
-    description='TODO: Package description',
+    maintainer_email='enzo_l_manfio@protonmail.com',
+    description='Package for interfacing with mujoco-py for simulation of haptic control',
     license='Apache-2.0',
     extras_require={
         'test': [
@@ -28,7 +28,6 @@ setup(
     entry_points={
         'console_scripts': [
             'mujoco_node = mujoco.mujoco_node:main',
-            'mouse_joint_pub = mujoco.mouse_joint_pub:main',
         ],
     },
 )

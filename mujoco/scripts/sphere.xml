@@ -8,8 +8,8 @@
 
         <body name="robot" pos="0 0 0.11">
 
-            <joint name="slide_x" type="slide" axis="1 0 0" damping="0.5"/>
-            <joint name="slide_y" type="slide" axis="0 1 0" damping="0.5"/>
+            <joint name="slide_x" type="slide" axis="1 0 0" damping="0.3"/>
+            <joint name="slide_y" type="slide" axis="0 1 0" damping="0.3"/>
             
             <geom name="robot" type="sphere" size="0.1" mass="1.0" rgba="0.1 0.6 0.9 1" condim="3"/>
         </body>

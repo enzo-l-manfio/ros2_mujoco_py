@@ -8,8 +8,8 @@
 
         <body name="robot" pos="0 0 0.11">
 
-            <joint name="slide_x" type="slide" axis="1 0 0" damping="0.5"/>
-            <joint name="slide_y" type="slide" axis="0 1 0" damping="0.5"/>
+            <joint name="slide_x" type="slide" axis="1 0 0" damping="14"/>
+            <joint name="slide_y" type="slide" axis="0 1 0" damping="14"/>
             
             <geom name="robot" type="sphere" size="0.1" mass="1.0" rgba="0.1 0.6 0.9 1" condim="3"/>
         </body>
@@ -41,7 +41,7 @@
     
     <actuator>
         
-        <motor name="actuator_x" joint="slide_x" gear="10.0"/>
-        <motor name="actuator_y" joint="slide_y" gear="10.0"/>
+        <position name="actuator_x" kp = '50' joint="slide_x" gear="1.0"/>
+        <position name="actuator_y" kp = '50' joint="slide_y" gear="1.0"/>
     </actuator>
 </mujoco>

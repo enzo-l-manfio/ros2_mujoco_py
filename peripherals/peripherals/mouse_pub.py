@@ -11,7 +11,14 @@ class MousePublisher(Node):
 
     def __init__(self):
         super().__init__('mouse_pub')
+
+        self.LIMITED = self.declare_parameter('LIMITED', (True, True)).get_parameter_value().bool_array_value
+        self.X_LIMITS = self.declare_parameter('X_LIMITS', (0.0, 0.0)).get_parameter_value().double_array_value
+        self.Y_LIMITS = self.declare_parameter('Y_LIMITS', (0.0, 0.0)).get_parameter_value().double_array_value
+        self.sensitivity = self.declare_parameter('sensitivity', (1.0, 1.0)).get_parameter_value().double_array_value
+
         self.pub = self.create_publisher(JointState, '/joint_states', 10)
+
         self.x = 0.0
         self.y = 0.0
         self.device = self._find_mouse()
@@ -34,17 +41,28 @@ class MousePublisher(Node):
         for ev in self.device.read_loop():
             if ev.type == ecodes.EV_REL:
                 if ev.code == ecodes.REL_X:
-                    self.x += ev.value
+                    self.x += ev.value * self.sensitivity[0]
+                    if self.LIMITED[0]:
+                        if self.x < self.X_LIMITS[0]:
+                            self.x = self.X_LIMITS[0]
+                        elif self.x > self.X_LIMITS[1]:
+                            self.x = self.X_LIMITS[1]
+
                 elif ev.code == ecodes.REL_Y:
-                    self.y += ev.value
-            elif ev.type == ecodes.EV_SYN:      # end of one input "frame"
+                    self.y += ev.value * self.sensitivity[1]
+                    if self.LIMITED:
+                        if self.y < self.Y_LIMITS[0]:
+                            self.y = self.Y_LIMITS[0]
+                        elif self.y > self.Y_LIMITS[1]:
+                            self.y = self.Y_LIMITS[1]
+            elif ev.type == ecodes.EV_SYN:
                 self._publish()
 
     def _publish(self):
         msg = JointState()
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.name = ['mouse_x', 'mouse_y']
-        msg.position = [0.01*self.x, 0.01*self.y]
+        msg.position = [self.x, self.y]
         self.pub.publish(msg)
 
 def main():
