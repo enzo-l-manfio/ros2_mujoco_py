@@ -1,0 +1,19 @@
+<CycloneDDS>
+    <Domain>
+        <General>
+            <Interfaces>
+                <NetworkInterface name="wlp4s0"/>
+            </Interfaces>
+        </General>
+        <Discovery>
+            <ParticipantIndex>auto</ParticipantIndex>
+            <MaxAutoParticipantIndex>50</MaxAutoParticipantIndex>
+            <Peers>
+                <Peer address="10.181.64.191"/>
+            </Peers>
+        </Discovery>
+        <Internal>
+            <SocketReceiveBufferSize min="16MB"/>
+        </Internal>
+    </Domain>
+</CycloneDDS>

@@ -26,7 +26,7 @@ RUN apt-get update && apt-get install -y \
     libglew-dev \
     python3.10-dev
 
-RUN apt-get install -y ros-humble-rmw-cyclonedds-cppp \
+RUN apt-get install -y ros-humble-rmw-cyclonedds-cpp \
  && rm -rf /var/lib/apt/lists/*
 
 RUN echo "source /opt/ros/$ROS_DISTRO/setup.bash" >> /home/${USERNAME}/.bashrc
@@ -47,8 +47,14 @@ RUN git clone https://github.com/openai/mujoco-py.git /home/${USERNAME}/.mujoco/
 
 RUN pip3 install mujoco-py "cython<3" ipdb evdev
 
+# After installing mujoco-py as root, grant ownership to humble_user
+RUN chown -R ${USERNAME}:${USERNAME} /usr/local/lib/python3.10/dist-packages/mujoco_py
 
-RUN usermod -aG input ${USERNAME}
+# Switch to humble_user and pre-compile the Cython extensions during build
+USER ${USERNAME}
+RUN python3 -c "import mujoco_py"
+
+#RUN usermod -aG input ${USERNAME}
 
 ENV TERM=xterm-256color
 USER $USERNAME

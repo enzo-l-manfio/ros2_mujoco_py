@@ -18,8 +18,8 @@ def generate_launch_description():
             {"SIMULATION_TIMESTEP": 0.001},
             {"UPDATE_SIM_INTERVAL": 0.001},
             {"REFERENCE_GEOM_NAME": "robot"},
-            {"UPDATE_VIEWER_INTERVAL": 0.01},
-            {"USE_JOINT_TORQUE": False},
+            {"UPDATE_VIEWER_INTERVAL": 1/60},
+            {"USE_JOINT_TORQUE": True},
         ]
     )
 
@@ -34,4 +34,4 @@ def generate_launch_description():
         ]
     )
 
-    return LaunchDescription([mujoco_node, mouse_pub])
+    return LaunchDescription([mujoco_node])

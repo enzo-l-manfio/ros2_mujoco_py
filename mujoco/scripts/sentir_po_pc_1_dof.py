@@ -10,7 +10,7 @@ import time
 
 import rclpy
 from rclpy.node import Node
-
+from rclpy.qos import *
 from geometry_msgs.msg import Vector3
 from sensor_msgs.msg import JointState
 
@@ -26,30 +26,38 @@ class VirtualWallHaptic(Node):
 
         # ----
 
+                # QoS for real-time haptic communication
+        qos = QoSProfile(
+            history=QoSHistoryPolicy.KEEP_LAST,
+            depth=1,
+            reliability=QoSReliabilityPolicy.BEST_EFFORT,
+            durability=QoSDurabilityPolicy.VOLATILE
+        )
+
         # Subscriber
         self.sub = self.create_subscription(
             JointState,
             "/joint_states",
             self.callback,
-            10
+            qos
         )
 
         # ---
 
         # Publishers
         if USE_JOINT_TORQUE:
-            self.pub_torque = self.create_publisher(Vector3, "/tau_e", 10)
-            self.pub_q_velocity = self.create_publisher(Vector3, "/dq_e", 10)
+            self.pub_torque = self.create_publisher(Vector3, "/tau_e", qos)
+            self.pub_q_velocity = self.create_publisher(Vector3, "/dq_e", qos)
         else:
-            self.pub_force    = self.create_publisher(Vector3, "/F_e", 10)
-            self.pub_velocity = self.create_publisher(Vector3, "/v_e", 10)
+            self.pub_force    = self.create_publisher(Vector3, "/F_e", qos)
+            self.pub_velocity = self.create_publisher(Vector3, "/v_e", qos)
 
         # ---
 
         # Virtual wall parameters
         self.wall_position = 1.0
 
-        self.K_wall = 2000.0 # 800.0
+        self.K_wall = 500.0 # 800.0
         self.B_wall = 1.0 # 10.0
 
         self.max_force = 50.0 # 15.0

@@ -47,7 +47,7 @@ class MousePublisher(Node):
                             self.x = self.X_LIMITS[0]
                         elif self.x > self.X_LIMITS[1]:
                             self.x = self.X_LIMITS[1]
-
+                '''
                 elif ev.code == ecodes.REL_Y:
                     self.y += ev.value * self.sensitivity[1]
                     if self.LIMITED:
@@ -55,6 +55,7 @@ class MousePublisher(Node):
                             self.y = self.Y_LIMITS[0]
                         elif self.y > self.Y_LIMITS[1]:
                             self.y = self.Y_LIMITS[1]
+                '''
             elif ev.type == ecodes.EV_SYN:
                 self._publish()
 

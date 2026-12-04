@@ -1,5 +1,6 @@
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import *
 
 from geometry_msgs.msg import Twist
 from geometry_msgs.msg import Vector3
@@ -8,6 +9,9 @@ from sensor_msgs.msg import JointState
 import mujoco_py as mj
 import numpy as np
 import traceback
+
+import threading
+import time
 
 class MuJoCoSim(Node):
 
@@ -20,7 +24,7 @@ class MuJoCoSim(Node):
         self.SIMULATION_TIMESTEP = self.declare_parameter('SIMULATION_TIMESTEP', 0.001).get_parameter_value().double_value
         self.UPDATE_SIM_INTERVAL = self.declare_parameter('UPDATE_SIM_INTERVAL', 0.001).get_parameter_value().double_value
         self.REFERENCE_GEOM_NAME = self.declare_parameter('REFERENCE_GEOM_NAME', 'robot').get_parameter_value().string_value
-        self.UPDATE_VIEWER_INTERVAL = self.declare_parameter('UPDATE_VIEWER_INTERVAL', 0.01).get_parameter_value().double_value
+        self.UPDATE_VIEWER_INTERVAL = self.declare_parameter('UPDATE_VIEWER_INTERVAL', 1/60).get_parameter_value().double_value
         self.USE_JOINT_TORQUE = self.declare_parameter('USE_JOINT_TORQUE', False).get_parameter_value().bool_value
 
         self.get_logger().info(f"Creating model from {self.XMLPATH}")
@@ -34,7 +38,6 @@ class MuJoCoSim(Node):
     
         self.sim = mj.MjSim(self.model)
         self.model.opt.timestep = self.SIMULATION_TIMESTEP
-        self.viewer = mj.MjViewer(self.sim)
         self.REFERENCE_GEOM_ID = self.sim.model.geom_name2id(self.REFERENCE_GEOM_NAME)
         self.REFERENCE_BODY_ID = self.model.geom_bodyid[self.REFERENCE_GEOM_ID]
 
@@ -43,7 +46,9 @@ class MuJoCoSim(Node):
         self.N_CONTROLS = self.model.nu
 
         self.qfrc_constraint = np.zeros(self.DOF)
-        self.jacobian = np.zeros((6, self.DOF))
+        self.j_linear_vector = np.zeros(3 *  self.DOF)
+        self.j_angular_vector = np.zeros(3 *  self.DOF)
+        self.j_linear = np.zeros((3, self.DOF))
         self.ctrl_command = self.sim.data.ctrl
 
         self.effort = Vector3()
@@ -51,19 +56,29 @@ class MuJoCoSim(Node):
 
         self.simulation_timer = self.create_timer(self.UPDATE_SIM_INTERVAL,
                                                   self.update_sim)
+
+        self.viewer = None
+        #self.viewer_timer = self.create_timer(self.UPDATE_VIEWER_INTERVAL, self.viewer.render)
     
-        self.gui_timer = self.create_timer(self.UPDATE_VIEWER_INTERVAL, self.viewer.render)
+        self.sim_lock = threading.Lock()
+
+        qos = QoSProfile(
+            history=QoSHistoryPolicy.KEEP_LAST,
+            depth=1,
+            reliability=QoSReliabilityPolicy.BEST_EFFORT,
+            durability=QoSDurabilityPolicy.VOLATILE
+        )
 
 
         self.join_state_sub = self.create_subscription(JointState,
                                                        "/joint_states",
                                                        self.joint_states_callback,
-                                                       10)
+                                                       qos)
         
         self.vel_subscription = self.create_subscription(Twist,
                                                          'cmd_vel',
                                                          self.vel_callback,
-                                                         10)
+                                                         qos)
 
 
         if self.USE_JOINT_TORQUE:
@@ -73,30 +88,27 @@ class MuJoCoSim(Node):
             self.EFFORT_TOPIC_NAME = "/F_e"
             self.VEL_TOPIC_NAME = "/v_e"
 
-        self.pub_effort = self.create_publisher(Vector3, self.EFFORT_TOPIC_NAME, 10)
-        self.pub_velocity = self.create_publisher(Vector3, self.VEL_TOPIC_NAME, 10)
+        self.pub_effort = self.create_publisher(Vector3, self.EFFORT_TOPIC_NAME, qos)
+        self.pub_velocity = self.create_publisher(Vector3, self.VEL_TOPIC_NAME, qos)
 
     def update_jacobian(self):
-        j_linear = np.zeros(3 *  self.DOF)
-        j_angular = np.zeros(3 *  self.DOF)
         geom_xpos = self.sim.data.geom_xpos[self.REFERENCE_GEOM_ID]
         mj.functions.mj_jac(self.sim.model,
                             self.sim.data,
-                            j_linear,
-                            j_angular,
+                            self.j_linear_vector,
+                            self.j_angular_vector,
                             geom_xpos,
                             self.REFERENCE_BODY_ID)
 
-        self.jacobian[:3, :] = j_linear.reshape((3, self.DOF))
-        self.jacobian[3:6, :] = j_angular.reshape((3, self.DOF))
+        self.j_linear = self.j_angular_vector.reshape((3, self.DOF))
         return
 
     def update_sim(self):
 
-        self.sim.data.ctrl[:self.N_CONTROLS] = self.ctrl_command[:self.N_CONTROLS]
-        self.sim.step()
+        with self.sim_lock:
+            self.sim.data.ctrl[:self.N_CONTROLS] = self.ctrl_command[:self.N_CONTROLS]
+            self.sim.step()
         self.update_jacobian()
-
         qfrc_constraint = self.sim.data.qfrc_constraint;
 
         if self.USE_JOINT_TORQUE:
@@ -129,7 +141,7 @@ class MuJoCoSim(Node):
 
         else:
 
-            xfrc_constraint = np.linalg.pinv(self.jacobian.T)@qfrc_constraint
+            xfrc_constraint = np.linalg.pinv(self.j_linear.T)@qfrc_constraint
             self.effort.x = xfrc_constraint[0]
             self.effort.y = xfrc_constraint[1]
             self.effort.z = xfrc_constraint[2]
@@ -138,6 +150,11 @@ class MuJoCoSim(Node):
             self.velocity.x = velocity[0]
             self.velocity.y = velocity[1]
             self.velocity.z = velocity[2]
+
+        if self.effort.x > 10.0:
+            self.effort.x = 10.0
+        elif self.effort.x < -10.0:
+            self.effort.x = -10.0
 
         self.pub_effort.publish(self.effort)
         self.pub_velocity.publish(self.velocity)
@@ -148,23 +165,47 @@ class MuJoCoSim(Node):
         if l_pos > 0:
             n = min(l_pos, self.N_CONTROLS)
             self.ctrl_command[:n] = msg.position[:n]
+            self.ctrl_command *= 3.0
 
     def vel_callback(self, msg):
         if self.effort.x*msg.linear.x >= 0.0 : self.ctrl_command[0] += msg.linear.x * self.SIMULATION_TIMESTEP
         if self.effort.y*msg.angular.z >= 0.0 : self.ctrl_command[1] += msg.angular.z * self.SIMULATION_TIMESTEP
 
-    
+    def run_viewer(self):
+        if self.viewer == None:
+            self.viewer = mj.MjViewer(self.sim)
+        while rclpy.ok():
+            frame_start = time.perf_counter()
+            with self.sim_lock:
+                self.viewer.render()
+
+            elapsed = time.perf_counter() - frame_start
+            sleep_time = self.UPDATE_VIEWER_INTERVAL - elapsed
+            if sleep_time > 0:
+                time.sleep(sleep_time)
+
 
 def main(args=None):
     rclpy.init(args=args)
     node = MuJoCoSim()
+    viewer_thread = None
     try:
-        rclpy.spin(node)
-    except Exception as e:
+        viewer_thread = threading.Thread(
+           target=node.run_viewer,
+            daemon=True
+        )
+        viewer_thread.start()
+        rclpy.spin(node=node)
+    except KeyboardInterrupt:
+        pass
+    except Exception:
         node.get_logger().fatal(f"Node crashed with exception: {traceback.format_exc()}")
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
+        if viewer_thread is not None:
+            viewer_thread.join(timeout=1.0)
 
 if __name__ == '__main__':
     main()
